@@ -452,7 +452,7 @@
             cursor: grab;
         }
         #sect-portfolio .portfolio-track::-webkit-scrollbar { display: none; }
-        #sect-portfolio .portfolio-track.is-autoplaying,
+        #sect-portfolio .portfolio-track.is-auto-track,
         #sect-portfolio .portfolio-track.is-dragging { scroll-snap-type: none; }
         #sect-portfolio .portfolio-track { padding-block: 10px 98px; }
         #sect-portfolio .portfolio-item {
@@ -483,20 +483,27 @@
         }
         #sect-portfolio .portfolio-overlay {
             opacity: 0;
-            background: linear-gradient(180deg, rgba(0,0,0,0.02) 25%, rgba(0,0,0,0.82) 100%);
-            transition: opacity 650ms cubic-bezier(0.2, 0.75, 0.25, 1);
+            background: linear-gradient(180deg, rgba(0,0,0,0.02) 18%, rgba(0,0,0,0.88) 100%);
+            transition: opacity 780ms cubic-bezier(0.22, 1, 0.36, 1);
+            transform: translateZ(0);
+            backface-visibility: hidden;
+            will-change: opacity;
+            pointer-events: none;
         }
         #sect-portfolio .portfolio-card-inner:hover .portfolio-overlay,
         #sect-portfolio .portfolio-card-inner:focus-within .portfolio-overlay { opacity: 1; }
         #sect-portfolio .portfolio-title {
             opacity: 0;
-            transform: translate3d(0, 14px, 0);
-            transition: opacity 500ms ease, transform 650ms cubic-bezier(0.16, 1, 0.3, 1);
+            transform: translate3d(0, 16px, 0);
+            transition: opacity 520ms ease-out, transform 720ms cubic-bezier(0.16, 1, 0.3, 1);
+            will-change: opacity, transform;
+            backface-visibility: hidden;
         }
         #sect-portfolio .portfolio-card-inner:hover .portfolio-title,
         #sect-portfolio .portfolio-card-inner:focus-within .portfolio-title {
             opacity: 1;
             transform: translate3d(0, 0, 0);
+            transition-delay: 50ms;
         }
         #sect-portfolio .portfolio-control {
             transition: transform 250ms ease, background-color 250ms ease, border-color 250ms ease, opacity 250ms ease;
@@ -3779,8 +3786,7 @@
             const track = document.getElementById('portfolioTrack');
             if (!track) return;
             track.dataset.pauseUntil = String(performance.now() + 4500);
-            const loopPoint = Number(track.dataset.loopPoint || 0);
-            if (direction < 0 && track.scrollLeft <= 1 && loopPoint > 0) track.scrollLeft = loopPoint;
+            track.classList.remove('is-auto-track');
             const firstItem = track.querySelector('.portfolio-item');
             const gap = parseFloat(getComputedStyle(track).columnGap || getComputedStyle(track).gap) || 0;
             const step = firstItem ? firstItem.getBoundingClientRect().width + gap : track.clientWidth * 0.8;
@@ -3794,21 +3800,13 @@
             if (!track || !container || !track.children.length || track.dataset.sliderInitialized === 'true') return;
             track.dataset.sliderInitialized = 'true';
 
-            const originalCount = track.children.length;
-            for (let i = 0; i < originalCount; i++) {
-                const clone = track.children[i].cloneNode(true);
-                clone.setAttribute('aria-hidden', 'true');
-                clone.querySelectorAll('a,button,[tabindex]').forEach(el => el.setAttribute('tabindex', '-1'));
-                track.appendChild(clone);
-            }
-
-            let loopPoint = 0;
             let pointerDown = false;
             let dragged = false;
+            let hoveredProjectCard = false;
+            let focusedProjectCard = false;
             let pointerStartX = 0;
             let startingScroll = 0;
             let suppressClick = false;
-            let hovering = false;
             let visible = true;
             let previousTime = 0;
             const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -3824,20 +3822,37 @@
                     item.style.setProperty('--portfolio-curve-y', `${curve.toFixed(2)}px`);
                 }
             };
-            const measureLoopPoint = () => {
-                const nextSet = track.children[originalCount];
-                loopPoint = nextSet ? nextSet.offsetLeft - track.children[0].offsetLeft : 0;
-                track.dataset.loopPoint = String(loopPoint);
-                updateCardArc();
-            };
-            measureLoopPoint();
-            window.addEventListener('resize', measureLoopPoint, { passive: true });
+            updateCardArc();
+            window.addEventListener('resize', updateCardArc, { passive: true });
 
-            container.addEventListener('pointerenter', event => { if (event.pointerType !== 'touch') hovering = true; });
-            container.addEventListener('pointerleave', event => { if (event.pointerType !== 'touch') hovering = false; });
-            container.addEventListener('pointerdown', () => { track.dataset.pauseUntil = String(performance.now() + 5000); }, { passive: true });
-            container.addEventListener('focusin', () => { track.dataset.pauseUntil = String(performance.now() + 5000); });
-            container.addEventListener('wheel', () => { track.dataset.pauseUntil = String(performance.now() + 2200); }, { passive: true });
+            const cardFromTarget = target => target instanceof Element ? target.closest('.portfolio-item') : null;
+            track.addEventListener('pointerover', event => {
+                if (event.pointerType !== 'touch' && cardFromTarget(event.target)) hoveredProjectCard = true;
+            });
+            track.addEventListener('pointerout', event => {
+                if (event.pointerType === 'touch') return;
+                const fromCard = cardFromTarget(event.target);
+                const toCard = cardFromTarget(event.relatedTarget);
+                if (fromCard !== toCard) hoveredProjectCard = Boolean(toCard);
+            });
+            track.addEventListener('focusin', event => {
+                if (cardFromTarget(event.target)) focusedProjectCard = true;
+                track.dataset.pauseUntil = String(performance.now() + 5000);
+                track.classList.remove('is-auto-track');
+            });
+            track.addEventListener('focusout', event => {
+                if (cardFromTarget(event.target) !== cardFromTarget(event.relatedTarget)) {
+                    focusedProjectCard = Boolean(cardFromTarget(event.relatedTarget));
+                }
+            });
+            container.addEventListener('pointerdown', () => {
+                track.dataset.pauseUntil = String(performance.now() + 5000);
+                track.classList.remove('is-auto-track');
+            }, { passive: true });
+            container.addEventListener('wheel', () => {
+                track.dataset.pauseUntil = String(performance.now() + 2200);
+                track.classList.remove('is-auto-track');
+            }, { passive: true });
 
             track.addEventListener('pointerdown', event => {
                 if (event.pointerType === 'touch' || event.button !== 0) return;
@@ -3895,12 +3910,12 @@
                 const delta = Math.min(now - previousTime, 48);
                 previousTime = now;
                 const pauseUntil = Number(track.dataset.pauseUntil || 0);
-                const shouldAutoplay = visible && !hovering && !pointerDown && !reducedMotion.matches && now >= pauseUntil && loopPoint > 0;
-                track.classList.toggle('is-autoplaying', shouldAutoplay);
+                const maxScroll = Math.max(0, track.scrollWidth - track.clientWidth);
+                const shouldAutoplay = visible && !hoveredProjectCard && !focusedProjectCard && !pointerDown && !reducedMotion.matches && now >= pauseUntil && track.scrollLeft < maxScroll - 1;
                 if (shouldAutoplay) {
-                    // Match the original steady marquee pace while using elapsed time for frame-rate independence.
-                    track.scrollLeft += delta * 0.072;
-                    if (track.scrollLeft >= loopPoint) track.scrollLeft %= loopPoint;
+                    track.classList.add('is-auto-track');
+                    // Continue from the exact current position and stop at the real final card.
+                    track.scrollLeft = Math.min(maxScroll, track.scrollLeft + delta * 0.072);
                 }
                 if (visible) updateCardArc();
                 requestAnimationFrame(animate);
