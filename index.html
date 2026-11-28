@@ -3785,13 +3785,36 @@
         function scrollPortfolioBy(direction) {
             const track = document.getElementById('portfolioTrack');
             if (!track) return;
-            track.dataset.pauseUntil = String(performance.now() + 4500);
-            track.classList.remove('is-auto-track');
+            track._notePortfolioInteraction?.();
+            if (track._portfolioArrowRaf) cancelAnimationFrame(track._portfolioArrowRaf);
+
             const firstItem = track.querySelector('.portfolio-item');
-            const gap = parseFloat(getComputedStyle(track).columnGap || getComputedStyle(track).gap) || 0;
+            const style = getComputedStyle(track);
+            const gap = parseFloat(style.columnGap || style.gap) || 0;
             const step = firstItem ? firstItem.getBoundingClientRect().width + gap : track.clientWidth * 0.8;
             const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-            track.scrollBy({ left: direction * step, behavior: reducedMotion ? 'auto' : 'smooth' });
+            const start = track.scrollLeft;
+            const distance = direction * step;
+            const duration = reducedMotion ? 0 : 650;
+
+            if (!duration) {
+                track.scrollLeft = start + distance;
+                track._wrapPortfolioScroll?.();
+                return;
+            }
+            const startTime = performance.now();
+            const animateArrow = now => {
+                const progress = Math.min(1, (now - startTime) / duration);
+                const eased = 1 - Math.pow(1 - progress, 3);
+                track.scrollLeft = start + distance * eased;
+                track._wrapPortfolioScroll?.();
+                if (progress < 1) track._portfolioArrowRaf = requestAnimationFrame(animateArrow);
+                else {
+                    track._portfolioArrowRaf = 0;
+                    track._notePortfolioInteraction?.();
+                }
+            };
+            track._portfolioArrowRaf = requestAnimationFrame(animateArrow);
         }
 
         function initPortfolioSlider() {
@@ -3800,17 +3823,33 @@
             if (!track || !container || !track.children.length || track.dataset.sliderInitialized === 'true') return;
             track.dataset.sliderInitialized = 'true';
 
+            const sourceItems = Array.from(track.children);
+            const sourceCount = sourceItems.length;
+            let period = 0;
+            let anchor = 0;
+            let totalSets = 1;
             let pointerDown = false;
             let dragged = false;
             let hoveredProjectCard = false;
             let focusedProjectCard = false;
+            let visible = true;
+            let userScrollActive = false;
+            let userScrollTimer = 0;
             let pointerStartX = 0;
             let startingScroll = 0;
             let suppressClick = false;
-            let visible = true;
             let previousTime = 0;
             const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
+            const appendProjectSet = () => {
+                sourceItems.forEach(item => {
+                    const clone = item.cloneNode(true);
+                    clone.setAttribute('aria-hidden', 'true');
+                    clone.querySelectorAll('a,button,[tabindex]').forEach(el => el.setAttribute('tabindex', '-1'));
+                    track.appendChild(clone);
+                });
+                totalSets++;
+            };
             const updateCardArc = () => {
                 const center = track.scrollLeft + track.clientWidth / 2;
                 const effectRadius = window.innerWidth / 1.5;
@@ -3822,8 +3861,50 @@
                     item.style.setProperty('--portfolio-curve-y', `${curve.toFixed(2)}px`);
                 }
             };
-            updateCardArc();
-            window.addEventListener('resize', updateCardArc, { passive: true });
+            const wrapPortfolioScroll = () => {
+                if (!period) return;
+                const relative = track.scrollLeft - anchor;
+                let wrapped = (relative + period / 2) % period;
+                if (wrapped < 0) wrapped += period;
+                const target = anchor + wrapped - period / 2;
+                if (Math.abs(target - track.scrollLeft) > 0.5) track.scrollLeft = target;
+            };
+            const notePortfolioInteraction = () => {
+                userScrollActive = true;
+                track.dataset.pauseUntil = String(performance.now() + 500);
+                track.classList.remove('is-auto-track');
+                clearTimeout(userScrollTimer);
+                userScrollTimer = setTimeout(() => { userScrollActive = false; }, 500);
+            };
+            track._wrapPortfolioScroll = wrapPortfolioScroll;
+            track._notePortfolioInteraction = notePortfolioInteraction;
+
+            const measureLoop = (initial = false) => {
+                const previousPeriod = period;
+                const previousPhase = previousPeriod ? track.scrollLeft - anchor : 0;
+                if (totalSets < 2) appendProjectSet();
+                const nextSet = track.children[sourceCount];
+                if (!nextSet || track.clientWidth <= 0) return;
+                period = nextSet.offsetLeft - track.children[0].offsetLeft;
+                if (period <= 0) return;
+
+                const requiredSets = Math.max(3, 2 * Math.ceil(track.clientWidth / period) + 1);
+                while (totalSets < requiredSets) appendProjectSet();
+                anchor = Math.floor(totalSets / 2) * period;
+                track.dataset.portfolioPeriod = String(period);
+                track.dataset.portfolioAnchor = String(anchor);
+
+                if (initial) {
+                    if (!reducedMotion.matches) track.classList.add('is-auto-track');
+                    track.scrollLeft = anchor;
+                } else {
+                    track.scrollLeft = anchor + (previousPeriod ? previousPhase : 0);
+                    wrapPortfolioScroll();
+                }
+                updateCardArc();
+            };
+            measureLoop(true);
+            window.addEventListener('resize', () => measureLoop(false), { passive: true });
 
             const cardFromTarget = target => target instanceof Element ? target.closest('.portfolio-item') : null;
             track.addEventListener('pointerover', event => {
@@ -3837,8 +3918,7 @@
             });
             track.addEventListener('focusin', event => {
                 if (cardFromTarget(event.target)) focusedProjectCard = true;
-                track.dataset.pauseUntil = String(performance.now() + 5000);
-                track.classList.remove('is-auto-track');
+                notePortfolioInteraction();
             });
             track.addEventListener('focusout', event => {
                 if (cardFromTarget(event.target) !== cardFromTarget(event.relatedTarget)) {
@@ -3846,12 +3926,14 @@
                 }
             });
             container.addEventListener('pointerdown', () => {
-                track.dataset.pauseUntil = String(performance.now() + 5000);
-                track.classList.remove('is-auto-track');
+                if (track._portfolioArrowRaf) cancelAnimationFrame(track._portfolioArrowRaf);
+                track._portfolioArrowRaf = 0;
+                notePortfolioInteraction();
             }, { passive: true });
-            container.addEventListener('wheel', () => {
-                track.dataset.pauseUntil = String(performance.now() + 2200);
-                track.classList.remove('is-auto-track');
+            container.addEventListener('wheel', () => notePortfolioInteraction(), { passive: true });
+            track.addEventListener('scroll', () => {
+                wrapPortfolioScroll();
+                if (userScrollActive) notePortfolioInteraction();
             }, { passive: true });
 
             track.addEventListener('pointerdown', event => {
@@ -3860,7 +3942,6 @@
                 dragged = false;
                 pointerStartX = event.clientX;
                 startingScroll = track.scrollLeft;
-                track.dataset.pauseUntil = String(performance.now() + 5000);
                 track.classList.add('is-dragging');
                 try { track.setPointerCapture(event.pointerId); } catch (_) {}
             });
@@ -3870,6 +3951,8 @@
                 if (!dragged && Math.abs(deltaX) > 5) dragged = true;
                 if (dragged) {
                     track.scrollLeft = startingScroll - deltaX;
+                    wrapPortfolioScroll();
+                    notePortfolioInteraction();
                     event.preventDefault();
                 }
             });
@@ -3879,7 +3962,7 @@
                 track.classList.remove('is-dragging');
                 if (dragged) {
                     suppressClick = true;
-                    track.dataset.pauseUntil = String(performance.now() + 3500);
+                    notePortfolioInteraction();
                     setTimeout(() => { suppressClick = false; }, 0);
                 }
             };
@@ -3910,12 +3993,11 @@
                 const delta = Math.min(now - previousTime, 48);
                 previousTime = now;
                 const pauseUntil = Number(track.dataset.pauseUntil || 0);
-                const maxScroll = Math.max(0, track.scrollWidth - track.clientWidth);
-                const shouldAutoplay = visible && !hoveredProjectCard && !focusedProjectCard && !pointerDown && !reducedMotion.matches && now >= pauseUntil && track.scrollLeft < maxScroll - 1;
+                const shouldAutoplay = visible && !hoveredProjectCard && !focusedProjectCard && !pointerDown && !userScrollActive && !reducedMotion.matches && now >= pauseUntil;
                 if (shouldAutoplay) {
                     track.classList.add('is-auto-track');
-                    // Continue from the exact current position and stop at the real final card.
-                    track.scrollLeft = Math.min(maxScroll, track.scrollLeft + delta * 0.072);
+                    track.scrollLeft += delta * 0.072;
+                    wrapPortfolioScroll();
                 }
                 if (visible) updateCardArc();
                 requestAnimationFrame(animate);
